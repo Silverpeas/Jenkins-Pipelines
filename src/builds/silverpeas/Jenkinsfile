@@ -55,6 +55,11 @@ import java.util.regex.Matcher
  * As the docker/.env file is created from it only when it doesn't exist, it is removed before each
  * run so that it is always up-to-date with the fetched version of the project.
  *
+ * Only two artifacts are kept with the job: the YAML build report (build.yaml), which describes the
+ * build version and from which a stable version is released, and, for the master branch, the report
+ * of the functional tests (functional-tests-report.md) with the passed and the failed tests and,
+ * for each failed one, its errors.
+ *
  * This pipeline requires the following parameters:
  * SKIP_TEST     (optional) a boolean indicating if the execution of the test should be skipped,
  *               including the functional tests. False by default.
@@ -90,7 +95,11 @@ def functionalTests = [
         branch    : 'main',
         // directory in the workspace into which are copied the artifacts of the build version of
         // Silverpeas, for the functional tests
-        repository: 'functional-tests-repository']
+        repository: 'functional-tests-repository',
+        // report of the run of the functional tests kept with the job (in Markdown): the passed and
+        // the failed tests, with for each failed one its errors (the obtained value against the
+        // expected one)
+        report    : 'reports/functional-tests-report.md']
 
 // arguments of the build container. For the master branch only, the Docker daemon of the host is
 // made available for the functional tests: the images of the older branches provide neither the
@@ -333,12 +342,10 @@ pipeline {
                     }
                     post {
                         always {
-                            junit testResults: "${functionalTests.project}/reports/junit.xml",
-                                    allowEmptyResults: true
-                            archiveArtifacts allowEmptyArchive: true, artifacts:
-                                    "${functionalTests.project}/reports/**," +
-                                            "${functionalTests.project}/playwright-report/**," +
-                                            "${functionalTests.project}/test-results/**"
+                            // only the summary of the run is kept: the passed and the failed
+                            // tests, with the errors of the failed ones
+                            archiveArtifacts allowEmptyArchive: true,
+                                    artifacts: "${functionalTests.project}/${functionalTests.report}"
                             sh "rm -rf ${functionalTests.repository}"
                         }
                     }
