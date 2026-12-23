@@ -154,8 +154,18 @@ pipeline {
         sh '''
           git config --local credential.helper "!f() { echo username=\\${GIT_AUTH_USR}; echo password=\\$GIT_AUTH_PSW; }; f"
           '''
-        sh "git checkout -b ${params.SILVERPEAS_VERSION}.x"
-        sh "git push origin HEAD:${params.SILVERPEAS_VERSION}.x"
+        script {
+          // the stable branch already exists when the image of a same version is rebuilt
+          String stableBranch = "refs/heads/${params.SILVERPEAS_VERSION}.x"
+          int status = sh script: "git ls-remote --exit-code origin ${stableBranch}", returnStatus: true
+          if (status == 0) {
+            echo "The branch ${params.SILVERPEAS_VERSION}.x already exists. Nothing to create"
+          } else if (status == 2) { // no such a branch in the remote repository
+            sh "git push origin HEAD:${stableBranch}"
+          } else {
+            error "Unable to check the existence of the branch ${params.SILVERPEAS_VERSION}.x"
+          }
+        }
       }
     }
   }
