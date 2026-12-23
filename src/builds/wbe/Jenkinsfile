@@ -89,6 +89,7 @@ pipeline {
           release = pom.properties['next.release']
           buildNumber = (new Date()).format('yyMMdd')
           buildVersion = "${release}-build${buildNumber}"
+          parentVersion = pom.parent.version.matches(/[0-9.]+/) ? pom.parent.version : parentVersion
         }
         echo "Build version will be ${buildVersion}"
       }
