@@ -84,14 +84,7 @@ pipeline {
             git checkout ${params.SILVERPEAS_VERSION}
             mvn site-deploy -Pdeployment -Djava.awt.headless=true -Dmaven.test.skip=true
             """
-          // the documentation of the REST API is produced by the default lifecycle: the resolve
-          // goal of Swagger is bound to the compile phase and forks no compilation, hence the
-          // site lifecycle alone would publish a page without any specification
-          sh '''
-            mvn package site-deploy -Pdeployment,restapi -pl core-restapi \
-                -Djava.awt.headless=true -Dmaven.test.skip=true
-            '''
-          checkRestApiDoc('core-restapi/target/openapi/openapi.json', 150)
+          publishRestApiDoc('core-restapi', 150)
         }
       }
     }
@@ -107,11 +100,7 @@ pipeline {
             git checkout ${params.SILVERPEAS_VERSION}
             mvn site-deploy -Pdeployment -Djava.awt.headless=true -Dmaven.test.skip=true
             """
-          sh '''
-            mvn package site-deploy -Pdeployment,restapi -pl components-restapi \
-                -Djava.awt.headless=true -Dmaven.test.skip=true
-            '''
-          checkRestApiDoc('components-restapi/target/openapi/openapi.json', 60)
+          publishRestApiDoc('components-restapi', 60)
         }
       }
     }
@@ -167,12 +156,40 @@ String getDockerImageVersion() {
 }
 
 /**
+ * Generates the documentation of the REST API of the given module, checks it and, only once it has
+ * passed the check, publishes it. The check comes first so that a defective documentation is never
+ * put online: a release is documented from its tag, so a published defect would stay online until
+ * the documentation of the next release.
+ * <p>
+ * The specification is produced by the default lifecycle: the resolve goal of Swagger is bound to
+ * the compile phase and forks no compilation, hence the site lifecycle alone would publish a page
+ * without any specification. The site lifecycle, run afterwards, gathers the specification left in
+ * the target directory of the module.
+ * @param module the Maven module that publishes the documentation of the REST API.
+ * @param expectedPathCount the minimal count of paths the document is expected to declare.
+ */
+void publishRestApiDoc(String module, int expectedPathCount) {
+  sh """
+    mvn package -Pdeployment,restapi -pl ${module} \\
+        -Djava.awt.headless=true -Dmaven.test.skip=true
+    """
+  checkRestApiDoc("${module}/target/openapi/openapi.json", expectedPathCount)
+  sh """
+    mvn site-deploy -Pdeployment,restapi -pl ${module} \\
+        -Djava.awt.headless=true -Dmaven.test.skip=true
+    """
+}
+
+/**
  * Checks the OpenAPI document that has just been generated actually documents the REST API. The
  * generation of such a document is silent about its own failures: it reports a success even when
  * it produces nothing. Without this check, an incomplete documentation would be published unnoticed.
  * <p>
  * Both the paths and the info section are checked. The latter is required by OpenAPI, and a
- * renderer refuses to display a document that misses it, whatever the quality of the rest.
+ * renderer refuses to display a document that misses it, whatever the quality of the rest. Each
+ * operation must also carry a summary: an operation without any comes from a method of a web
+ * resource that hasn't been annotated for Swagger; such operations are listed for them to be fixed
+ * in the code. Only the HTTP methods of a path are operations, not its other keys like parameters.
  * @param document the path of the generated OpenAPI document.
  * @param expectedPathCount the minimal count of paths the document is expected to declare.
  */
@@ -180,21 +197,26 @@ void checkRestApiDoc(String document, int expectedPathCount) {
   sh """
     python3 - <<'EOF'
 import json, sys
+METHODS = ('get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'trace')
 specification = json.load(open('${document}'))
 paths = specification.get('paths', {})
 info = specification.get('info') or {}
-operations = sum(len(o) for o in paths.values())
-summarized = sum(1 for p in paths.values() for o in p.values() if o.get('summary'))
-print(f'REST API documentation: {len(paths)} paths, {operations} operations, '
-      f'{summarized} of them summarized')
+operations = [(method, uri, operation) for uri, item in paths.items()
+              for method, operation in item.items() if method in METHODS]
+unsummarized = [f'{method.upper()} {uri}' for method, uri, operation in operations
+                if not operation.get('summary')]
+print(f'REST API documentation: {len(paths)} paths, {len(operations)} operations, '
+      f'{len(operations) - len(unsummarized)} of them summarized')
 if not info.get('title') or not info.get('version'):
     sys.exit('FAILURE: the specification declares no title nor version in its info section, '
              'which OpenAPI requires and without which a renderer displays nothing')
 if len(paths) < ${expectedPathCount}:
     sys.exit(f'FAILURE: only {len(paths)} paths documented, less than the expected ${expectedPathCount}')
-if summarized < operations:
-    sys.exit(f'FAILURE: {operations - summarized} operations without any summary, which betrays '
-             f'a scan of artefacts built out of the documented branch')
+if unsummarized:
+    for operation in unsummarized:
+        print(f'  without summary: {operation}')
+    sys.exit(f'FAILURE: {len(unsummarized)} operations without any summary: the methods behind '
+             f'them lack the @Operation annotation of Swagger in the code of the documented version')
 EOF
     """
 }
