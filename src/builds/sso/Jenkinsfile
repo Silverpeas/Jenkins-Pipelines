@@ -61,6 +61,7 @@ pipeline {
           pom = readMavenPom()
           release = pom.properties['next.release']
           buildVersion = "${release}-build${buildNumber}"
+          parentVersion = pom.parent.version.matches(/[0-9.]+/) ? pom.parent.version : parentVersion
         }
       }
     }
